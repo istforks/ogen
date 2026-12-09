@@ -81,9 +81,78 @@ docker buildx build --target tools --output "type=local,dest=$HOME/Downloads/oge
 The first build needs network access for the pinned compiler image and modules;
 later builds reuse native Docker layers and Go cache mounts. Prefer the native
 CI jobs for preparing both architectures rather than emulating an AMD64 build
-on an ARM Mac. A future binary-only image can use the same `tools` target and
-`/ogen` path; no image is published by the command above. The default Docker
-target remains the existing full generator image with Go and jschemagen.
+on an ARM Mac. The manual publication workflow below uses the same `tools`
+target and `/ogen` path; no image is published by the command above. The default
+Docker target remains the existing full generator image with Go and jschemagen.
+
+### Operator: publish the binary-only image to GHCR
+
+The separate [publish_tools.yml](.github/workflows/publish_tools.yml) workflow
+**publishes images**. It runs only by manual dispatch on this fork's `main`;
+ordinary pushes, pull requests and preparation runs do not trigger it. Review
+the workflow changes and make them available on GitHub `main` before using
+these commands. Running a workflow uses remote files, not uncommitted edits.
+
+The workflow builds the pinned `tools` target on native AMD64 and ARM64 runners,
+reusing the preparation workflow's Docker cache. Before registry login it checks
+each image's executable version, architecture, compiler, CGO mode and standalone
+linkage. It pushes that exact checked image, without rebuilding it. The images
+contain only `/ogen` and `/build-info.txt`; they do not contain the Go toolchain,
+source code, private application files or credentials. The development container
+supplies Go.
+
+Authentication uses GitHub's automatically provided `GITHUB_TOKEN`, with
+`contents: read` and `packages: write` limited to the publication jobs. No PAT or
+Docker Hub account is needed. The token reference in the workflow is safe to
+commit; never add token values, private configuration or workstation paths.
+Checkout does not retain Git credentials, and no token is passed into the image
+build. The GitHub owner must permit package creation. If an existing package
+denies access, check its repository association and Actions access in GitHub;
+do not work around that by committing credentials or adding a personal token.
+See [GitHub's GHCR authentication guidance](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
+
+Only the human operator should run these publication commands:
+
+```sh
+gh workflow run publish_tools.yml --repo istforks/ogen --ref main
+gh run list --repo istforks/ogen --workflow publish_tools.yml --event workflow_dispatch --limit 5
+```
+
+Select the corresponding run ID, then monitor it:
+
+```sh
+gh run watch RUN_ID --repo istforks/ogen --exit-status
+```
+
+The architecture jobs publish `tools-v1.14.0-istforks.1-amd64` and
+`tools-v1.14.0-istforks.1-arm64`. Only after both pass does the final job publish
+the combined `ghcr.io/istforks/ogen:tools-v1.14.0-istforks.1` tag and record its
+manifest digest in the run summary. If one architecture fails, a successful
+architecture tag can exist, but the combined tag is not updated. No `latest`,
+existing full-image release tag or GitHub Release is changed by this workflow.
+
+**First publication:** a new GHCR package defaults to private even when its
+source repository is public. Open the `istforks` account/organization's
+**Packages → ogen → Package settings → Change visibility**, and make the package
+public for anonymous downloads. Verify existing visibility instead of assuming
+it from the repository. Changing visibility applies to the entire package,
+including any existing full-image tags; do not expose a previously private
+package without reviewing its contents.
+
+Inspect the combined tag after publication (this does not publish anything):
+
+```sh
+docker buildx imagetools inspect ghcr.io/istforks/ogen:tools-v1.14.0-istforks.1
+```
+
+Confirm `linux/amd64` and `linux/arm64`. Consumers should pin the **combined
+manifest digest** printed in the run summary, using
+`ghcr.io/istforks/ogen:tools-v1.14.0-istforks.1@sha256:<actual-index-digest>`.
+Replace the placeholder only with the published value; an archive checksum or
+single-architecture digest is not the combined digest. Docker then selects the
+matching architecture. Re-running publication may update versioned tags, so
+retain the reviewed digest in consumers. Consumer adoption remains a separate
+change and is not performed by this workflow.
 
 # Usage
 
