@@ -1,5 +1,10 @@
 name: Build image
 
+# Host/operator, after these changes are available on main:
+#   gh workflow run image_build.yml --repo istforks/ogen --ref main
+#   gh run list --repo istforks/ogen --workflow image_build.yml --event workflow_dispatch
+# Manual runs prepare/downloadable tools only; they do not publish or log in.
+# The pre-existing tag-push image publication remains a separate release action.
 on:
   push:
     tags:
@@ -7,7 +12,71 @@ on:
   workflow_dispatch:
 
 jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: amd64
+          - runner: ubuntu-22.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      OGEN_VERSION: v1.14.0-istforks.1
+    steps:
+      - name: Checkout workflow and Dockerfile
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build pinned tool on its native Linux architecture
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: tools
+          platforms: linux/${{ matrix.arch }}
+          build-args: OGEN_VERSION=${{ env.OGEN_VERSION }}
+          push: false
+          outputs: type=local,dest=${{ runner.temp }}/ogen-tools
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+      - name: Check executable and package it with build information
+        shell: bash
+        env:
+          TOOL_DIR: ${{ runner.temp }}/ogen-tools
+          TOOL_ARCH: ${{ matrix.arch }}
+        run: |
+          "$TOOL_DIR/ogen" --version | tee "$TOOL_DIR/version.txt"
+          grep -F "ogen version $OGEN_VERSION " "$TOOL_DIR/version.txt"
+          grep -F "GOOS=linux" "$TOOL_DIR/build-info.txt"
+          grep -F "GOARCH=$TOOL_ARCH" "$TOOL_DIR/build-info.txt"
+          grep -F "CGO_ENABLED=0" "$TOOL_DIR/build-info.txt"
+          file "$TOOL_DIR/ogen"
+          program_headers="$(readelf -l "$TOOL_DIR/ogen")"
+          if grep -q INTERP <<< "$program_headers"; then
+            echo 'Expected a standalone executable without a dynamic loader.' >&2
+            exit 1
+          fi
+          archive="ogen_${OGEN_VERSION}_linux_${TOOL_ARCH}.tar.gz"
+          tar -C "$TOOL_DIR" -czf "$RUNNER_TEMP/$archive" ogen version.txt build-info.txt
+          cd "$RUNNER_TEMP"
+          sha256sum "$archive" > "$archive.sha256"
+      - name: Retain preparation artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ogen-${{ env.OGEN_VERSION }}-linux-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/ogen_*.tar.gz
+            ${{ runner.temp }}/ogen_*.tar.gz.sha256
+          if-no-files-found: error
+
   docker:
+    if: github.event_name == 'push'
     permissions:
       contents: read
       packages: write

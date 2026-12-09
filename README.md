@@ -16,8 +16,74 @@ OpenAPI v3 Code Generator for Go.
 # Install
 
 ```console
-go install -v github.com/istforks/ogen/cmd/ogen@latest
+go install -v github.com/istforks/ogen/cmd/ogen@v1.14.0-istforks.1
 ```
+
+## Prebuilt Linux tool preparation
+
+The approved fork version is **v1.14.0-istforks.1**. The `tools` Docker target
+installs that exact tagged module with Go 1.25.0 and CGO disabled, preserving
+the existing image's ogen build mode. It exports `/ogen` and `/build-info.txt`.
+It does not compile this checkout and relabel it as the fork release.
+
+The existing `image_build.yml` workflow now has a **manual preparation** path:
+native Linux AMD64 and ARM64 runners build the tools, check their version,
+architecture and standalone linkage, and retain archives with SHA-256 checksums
+as workflow artifacts. This path has read-only repository permissions and performs
+no registry login, image push or GitHub Release publication. The existing tag-push
+full-image release job remains separate. Do not dispatch the inherited `pkg.yml`
+release workflow as a preparation command.
+
+### Operator: prepare and download, without publishing
+
+Run these in a **host terminal**, after the reviewed workflow/Dockerfile changes
+are available on GitHub `main`. Existing GitHub CLI access is required. These
+commands run the remote workflow; uncommitted local edits are not used.
+
+```sh
+gh workflow run image_build.yml --repo istforks/ogen --ref main
+gh run list --repo istforks/ogen --workflow image_build.yml --event workflow_dispatch --limit 5
+```
+
+Use the matching run ID from the list in the following two commands:
+
+```sh
+gh run watch RUN_ID --repo istforks/ogen --exit-status
+gh run download RUN_ID --repo istforks/ogen --pattern 'ogen-v1.14.0-istforks.1-linux-*' --dir "$HOME/Downloads/ogen-prebuilt"
+```
+
+The download contains one directory per architecture. For ARM64, verify and
+extract on the host (use the corresponding `amd64` names for AMD64):
+
+```sh
+cd "$HOME/Downloads/ogen-prebuilt/ogen-v1.14.0-istforks.1-linux-arm64"
+shasum -a 256 -c ogen_v1.14.0-istforks.1_linux_arm64.tar.gz.sha256
+tar -xzf ogen_v1.14.0-istforks.1_linux_arm64.tar.gz
+cat version.txt build-info.txt
+```
+
+These are **Linux executables**, not native macOS programs. They are intended for
+matching-architecture development containers, which also supply the Go toolchain
+needed for generation/import resolution. Preparation artifacts have normal Actions
+retention; they are not a permanent public download or a published GHCR image.
+Publishing and consumer adoption require separate approval. Consumer Dockerfiles
+and their currently pinned versions are unchanged by this preparation.
+
+### Optional local build/export
+
+From this repository's root, this standard Docker command exports the pinned
+tool for the Docker host's native Linux architecture, without publishing:
+
+```sh
+docker buildx build --target tools --output "type=local,dest=$HOME/Downloads/ogen-tools-local" .
+```
+
+The first build needs network access for the pinned compiler image and modules;
+later builds reuse native Docker layers and Go cache mounts. Prefer the native
+CI jobs for preparing both architectures rather than emulating an AMD64 build
+on an ARM Mac. A future binary-only image can use the same `tools` target and
+`/ogen` path; no image is published by the command above. The default Docker
+target remains the existing full generator image with Go and jschemagen.
 
 # Usage
 
