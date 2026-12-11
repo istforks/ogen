@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 # The default image remains the full generator image below.
 # --target tools exports only the pinned fork executable for dev-container reuse.
-ARG GO_VERSION=latest
+ARG GO_VERSION=1.27.0
 ARG BASE_IMAGE=gcr.io/distroless/base-debian12
-ARG TOOL_GO_VERSION=1.25.0
+ARG TOOL_GO_VERSION=1.27.0
 
 FROM golang:${GO_VERSION} AS builder
 WORKDIR /go/src/app
